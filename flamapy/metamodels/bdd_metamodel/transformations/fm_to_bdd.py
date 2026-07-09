@@ -81,8 +81,8 @@ class FmToBDD(CacheableModelToModel):
 
     BDD compilation is the expensive step, so the transformation is cacheable: the compiled
     BDD round-trips through DDDMP (dd built with CUDD) or dd's JSON format (the pure-Python
-    engine), opt-in via FLAMAPY_CACHE=1, and only the cheap feature-name mapping is
-    recomputed on a cache load.
+    engine), on by default (FLAMAPY_NO_CACHE=1 opts out), and only the cheap feature-name
+    mapping is recomputed on a cache load.
     """
 
     artifact_suffix = "dddmp" if DD_BACKEND == "cudd" else "json"
