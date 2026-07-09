@@ -15,7 +15,7 @@ def _count(model) -> int:
 
 @pytest.fixture(name='cache_dir')
 def _cache_dir(tmp_path, monkeypatch):
-    monkeypatch.setenv('FLAMAPY_CACHE', '1')
+    monkeypatch.delenv('FLAMAPY_NO_CACHE', raising=False)  # on by default since 3.0
     monkeypatch.setenv('FLAMAPY_CACHE_DIR', str(tmp_path / 'cache'))
     return tmp_path / 'cache'
 
@@ -33,8 +33,8 @@ def test_bdd_cache_round_trip(cache_dir):
     assert _count(second) == _count(first)
 
 
-def test_bdd_cache_disabled_by_default(tmp_path, monkeypatch):
-    monkeypatch.delenv('FLAMAPY_CACHE', raising=False)
+def test_bdd_cache_opt_out(tmp_path, monkeypatch):
+    monkeypatch.setenv('FLAMAPY_NO_CACHE', '1')
     monkeypatch.setenv('FLAMAPY_CACHE_DIR', str(tmp_path / 'cache'))
     dm = DiscoverMetamodels()
     fm_model = dm.use_transformation_t2m(MODEL, 'fm')
