@@ -161,6 +161,7 @@ class FmToBDD(CacheableModelToModel):
         return model
 
     def transform(self) -> BDDModel:
+        _check_constraint_features(cast(FeatureModel, self.source_model))
         fm_secure_names_op = FMSecureFeaturesNames(self.source_model)
         secured_model = fm_secure_names_op.transform()
 
@@ -211,6 +212,24 @@ class FmToBDD(CacheableModelToModel):
             model.build_bdd_incremental(
                 (clause.formula for clause in schedule), order, reorder=self.reorder)
         return model
+
+
+def _check_constraint_features(feature_model: FeatureModel) -> None:
+    """Reject a model whose Boolean constraints name a feature it does not declare.
+
+    The constraints are handed to the BDD engine as expressions, so an undeclared name would
+    otherwise surface as an error of the engine (``dd``'s ``ValueError: undeclared variable``,
+    or ``RuntimeError: Illegal character`` for a dotted name). The SAT and Z3 backends reject
+    such a model with a FlamaException, and so does this one now (flamapy/bdd_metamodel#40).
+    Only the logical constraints are checked, since they are the only ones the BDD encodes.
+    """
+    declared = {feature.name for feature in feature_model.get_features()}
+    for constraint in feature_model.get_logical_constraints():
+        missing = sorted(set(constraint.get_features()) - declared)
+        if missing:
+            raise FlamaException(
+                f"Feature {', '.join(missing)} is not in the model "
+                f"(constraint {constraint.name}: {constraint.ast})")
 
 
 def attach_feature_mapping(model: BDDModel, source_model: FeatureModel) -> None:
