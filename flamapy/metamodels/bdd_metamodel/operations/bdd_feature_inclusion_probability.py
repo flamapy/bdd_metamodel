@@ -1,3 +1,4 @@
+from fractions import Fraction
 from typing import Any, Optional, cast
 
 from flamapy.core.models import VariabilityModel
@@ -35,15 +36,7 @@ class BDDFeatureInclusionProbability(FeatureInclusionProbability):
 
     def execute(self, model: VariabilityModel) -> "BDDFeatureInclusionProbability":
         bdd_model = cast(BDDModel, model)
-        # Handle partial configuration
-        assignment = None
-        if self._partial_configuration is not None:
-            assignment = {bdd_model.features_vars[feat]: selected
-                          for feat, selected in self._partial_configuration.elements.items()}
-            if self._partial_configuration.is_full:
-                for feature in bdd_model.features_vars.keys():
-                    if feature not in self._partial_configuration.elements:
-                        assignment[bdd_model.features_vars[feature]] = False
+        assignment = partial_assignment(bdd_model, self._partial_configuration)
         self._result = feature_inclusion_probabilities(bdd_model, assignment)
         return self
 
@@ -65,28 +58,35 @@ class FeatureInclusionEngine:
         self.n_rem = len(self.rem_vars)
         self.var_to_idx = {var: i for i, var in enumerate(self.rem_vars)}
 
-        # Total solutions in the restricted space
-        self.total_sat = bdd_model.bdd.count(target_root, self.n_rem)
+        # Total solutions in the restricted space, computed exactly in run(): every count is
+        # a Python int, as the counts of large models do not fit in a float (and the CUDD
+        # engine's count() returns a float).
+        self.total_sat = 0
+        # Solutions that select each feature, filled by run() (feature name -> count)
+        self.true_counts: dict[str, int] = {}
 
         # Counting stores
         self.s_count: dict[Any, int] = {}  # Solutions in sub-BDDs
         self.sol_node_total = dict.fromkeys(self.rem_vars, 0)
         self.sol_node_high = dict.fromkeys(self.rem_vars, 0)
 
-    def run(self) -> dict[str, float]:
-        if not self.rem_vars:
-            return {self.bdd_model.vars_features[v]: (1.0 if self.assignment.get(v) else 0.0)
-                    for v in self.bdd_model.vars_order}
+    def run(self) -> dict[str, Fraction]:
+        if not self.rem_vars:  # a full, satisfying assignment: the one solution
+            self.total_sat = 1
+            self.true_counts = {self.bdd_model.vars_features[v]: 1 if self.assignment.get(v) else 0
+                                for v in self.bdd_model.vars_order}
+            return {feat: Fraction(count) for feat, count in self.true_counts.items()}
 
         internal_nodes = self._get_internal_nodes()
 
         # Bottom-Up Step: Counting local solutions
         self._compute_s_counts(internal_nodes)
+        self.total_sat = self._get_branch_sol(self.target_root, -1)
 
         # Top-Down Step: Counting paths with parity
         self._compute_path_counts(internal_nodes)
 
-        return self._build_final_probabilities()
+        return self._build_final_fractions()
 
     def _get_internal_nodes(self) -> list[Any]:
         """Gets and sorts the internal nodes of the restricted BDD."""
@@ -129,8 +129,8 @@ class FeatureInclusionEngine:
 
     def _compute_path_counts(self, nodes: list[Any]) -> None:
         """Bottom-Up step to fill s_count."""
-        self.w_plus = dict.fromkeys(nodes, 0.0)
-        self.w_minus = dict.fromkeys(nodes, 0.0)
+        self.w_plus: dict[Any, int] = dict.fromkeys(nodes, 0)
+        self.w_minus: dict[Any, int] = dict.fromkeys(nodes, 0)
 
         actual_root = ~self.target_root if self.target_root.negated else self.target_root
         root_idx = self.var_to_idx.get(actual_root.var, self.n_rem)
@@ -178,35 +178,97 @@ class FeatureInclusionEngine:
                     self.w_plus[act_c] += wm * skip_factor
                     self.w_minus[act_c] += wp * skip_factor
 
-    def _build_final_probabilities(self) -> dict[str, float]:
-        """Applies the final probabilistic formula for each variable."""
-        final_fip = {}
+    def _build_final_fractions(self) -> dict[str, Fraction]:
+        """The exact inclusion probability of each variable, as a fraction of two integers.
+
+        Also fills `true_counts`: the number of solutions that select each variable.
+        """
+        final_fip: dict[str, Fraction] = {}
         for var in self.bdd_model.vars_order:
             feat = self.bdd_model.vars_features[var]
             if var in self.assignment:
-                final_fip[feat] = 1.0 if self.assignment[var] else 0.0
+                count_v1 = self.total_sat if self.assignment[var] else 0
             else:
-                # La "Fórmula Mágica"
+                # Solutions with var = 1: those through a node of var taking its high branch,
+                # plus half of those that skip var (they come in pairs, one per value of var).
+                # Exact integers, no division until the caller asks for a float: decisions such
+                # as "core" (= 1) or "dead" (= 0) must not be taken on a float, as on models with
+                # many configurations a probability within 1e-16 of 1 rounds to 1.0 and one below
+                # ~1e-308 underflows to 0.0.
                 s_high = self.sol_node_high.get(var, 0)
                 s_total = self.sol_node_total.get(var, 0)
-                count_v1 = s_high + 0.5 * (self.total_sat - s_total)
-                final_fip[feat] = float(count_v1) / self.total_sat if self.total_sat > 0 else 0.0
+                count_v1 = s_high + (self.total_sat - s_total) // 2
+            self.true_counts[feat] = count_v1
+            final_fip[feat] = (Fraction(count_v1, self.total_sat)
+                               if self.total_sat > 0 else Fraction(0))
         return final_fip
+
+
+def partial_assignment(bdd_model: BDDModel,
+                       configuration: Optional[Configuration]) -> Optional[dict[Any, bool]]:
+    """The BDD variable assignment of a (partial or full) configuration, or None."""
+    if configuration is None:
+        return None
+    assignment = {bdd_model.features_vars[feat]: selected
+                  for feat, selected in configuration.elements.items()}
+    if configuration.is_full:
+        for feature in bdd_model.features_vars.keys():
+            if feature not in configuration.elements:
+                assignment[bdd_model.features_vars[feature]] = False
+    return assignment
 
 
 def feature_inclusion_probabilities(bdd_model: BDDModel,
                                     assignment: Optional[dict[str, bool]] = None
                                    ) -> dict[str, float]:
+    """Inclusion probability of each feature, as a float (see feature_inclusion_fractions)."""
+    return {feat: float(prob)
+            for feat, prob in feature_inclusion_fractions(bdd_model, assignment).items()}
+
+
+def exact_feature_inclusion(bdd_model: BDDModel,
+                            configuration: Optional[Configuration] = None
+                            ) -> dict[str, Fraction]:
+    """Exact inclusion probability of each feature under a configuration.
+
+    Use it, not the floats, to decide whether a feature is core (== 1), dead (== 0), variant
+    (strictly between) or pure optional (== 1/2).
+    """
+    return feature_inclusion_fractions(bdd_model, partial_assignment(bdd_model, configuration))
+
+
+def feature_inclusion_fractions(bdd_model: BDDModel,
+                                assignment: Optional[dict[str, bool]] = None
+                               ) -> dict[str, Fraction]:
+    """Exact inclusion probability of each feature, as a Fraction."""
+    engine = _run_engine(bdd_model, assignment)
+    if engine is None:
+        return {bdd_model.vars_features[var]: Fraction(0) for var in bdd_model.vars_order}
+    return engine.run()
+
+
+def feature_inclusion_counts(bdd_model: BDDModel,
+                             assignment: Optional[dict[str, bool]] = None
+                             ) -> tuple[int, dict[str, int]]:
+    """The number of configurations (under the assignment) and, per feature, the number of
+    them that select the feature: exact integers from the same traversal as the probabilities.
+
+    A feature is core iff its count equals the total, dead iff it is 0, unique iff it is 1.
+    """
+    engine = _run_engine(bdd_model, assignment)
+    if engine is None:
+        return 0, {bdd_model.vars_features[var]: 0 for var in bdd_model.vars_order}
+    engine.run()
+    return engine.total_sat, engine.true_counts
+
+
+def _run_engine(bdd_model: BDDModel,
+                assignment: Optional[dict[str, bool]]) -> Optional[FeatureInclusionEngine]:
+    """The engine over the BDD restricted to the assignment, or None when no configuration
+    satisfies it (the restricted BDD is the false node)."""
     if assignment is None:
         assignment = {}
-
-    # 1. Restrict the BDD root based on the partial assignment
     target_root = bdd_model.bdd.let(assignment, bdd_model.root) if assignment else bdd_model.root
-
-    # 2. If the combination is impossible (UNSAT), all probabilities are 0
     if target_root == bdd_model.bdd.false:
-        return {bdd_model.vars_features[var]: 0.0 for var in bdd_model.vars_order}
-
-    # 3. Run the Feature Inclusion Probability Engine
-    engine = FeatureInclusionEngine(bdd_model, target_root, assignment)
-    return engine.run()
+        return None
+    return FeatureInclusionEngine(bdd_model, target_root, assignment)

@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flamapy-bdd"
-version = "2.6.0"
+version = "2.9.0"
 description = "bdd-plugin for the automated analysis of feature models"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 authors = [{ name = "Flamapy", email = "flamapy@us.es" }]
 requires-python = ">=3.11"
 dependencies = [
-    "flamapy-fw~=2.6.0",
-    "flamapy-fm~=2.6.0",
+    "flamapy-fw~=2.9.0",
+    "flamapy-fm~=2.9.0",
     "dd~=0.6.0",
     "graphviz~=0.20",
 ]
@@ -25,6 +25,15 @@ dev = [
     "mypy",
     "coverage",
 ]
+# The traversal and exact-probability tests cross-check core, dead and false-optional
+# features with the SAT plugin.
+test = [
+    "pytest",
+    "flamapy-sat~=2.9.0",
+]
+
+[project.entry-points."flamapy.plugins"]
+bdd = "flamapy.metamodels.bdd_metamodel"
 
 [project.urls]
 Homepage = "https://github.com/flamapy/bdd_metamodel"

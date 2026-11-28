@@ -1,6 +1,7 @@
 import pytest
 from collections import defaultdict
 
+from flamapy.core.exceptions import FlamaException
 from flamapy.metamodels.configuration_metamodel.models import Configuration
 from flamapy.metamodels.fm_metamodel.transformations import UVLReader
 from flamapy.metamodels.bdd_metamodel.models import BDDModel
@@ -650,3 +651,81 @@ def test_sampling(path: str, sample_size: int, expected: list):
     sampling_op.set_sample_size(sample_size)
     sample = sampling_op.execute(bdd_model).get_result()
     assert len(sample) == expected
+
+
+_COLLIDING_NAMES_UVL = """features
+    Root
+        optional
+            "A B"
+            A_B
+constraints
+    "A B" => !A_B
+"""
+
+_REPEATED_NAMES_UVL = """features
+    Root
+        optional
+            A
+                optional
+                    X
+            B
+                optional
+                    X
+"""
+
+
+def test_names_sanitizing_to_the_same_string_are_distinct_variables(tmp_path):
+    # 'A B' and 'A_B' must not collapse into one BDD variable: {Root}, {Root, A B}, {Root, A_B}.
+    path = tmp_path / "colliding.uvl"
+    path.write_text(_COLLIDING_NAMES_UVL)
+    bdd_model = _read_model(str(path))
+    assert BDDConfigurationsNumber().execute(bdd_model).get_result() == 3
+    probabilities = BDDFeatureInclusionProbability().execute(bdd_model).get_result()
+    assert set(probabilities) == {"Root", "A B", "A_B"}
+    assert BDDCoreFeatures().execute(bdd_model).get_result() == ["Root"]
+
+
+def test_repeated_feature_names_are_rejected(tmp_path):
+    path = tmp_path / "repeated.uvl"
+    path.write_text(_REPEATED_NAMES_UVL)
+    feature_model = UVLReader(str(path)).transform()
+    with pytest.raises(FlamaException, match="repeated feature name"):
+        FmToBDD(feature_model).transform()
+
+
+@pytest.mark.parametrize(
+    "uvl, expected_total",
+    [
+        # a single configuration ({R}): no variant features
+        ("features\n    R\n        optional\n            A\nconstraints\n    !A\n", 1 / 3),
+        # void model: no configurations, no variant features
+        ("features\n    R\n        mandatory\n            A\nconstraints\n    !A\n", 0.0),
+    ],
+)
+def test_variability_without_variant_features(tmp_path, uvl: str, expected_total: float):
+    """Partial variability is 0 when there are no variant features (FLAME); it used to divide
+    by 2^0 - 1 = 0."""
+    path = tmp_path / "model.uvl"
+    path.write_text(uvl)
+    bdd_model = FmToBDD(UVLReader(str(path)).transform()).transform()
+    variability_op = BDDVariability().execute(bdd_model)
+    assert round(variability_op.total_variability(), PRECISION) == round(expected_total, PRECISION)
+    assert variability_op.partial_variability() == 0.0
+
+
+@pytest.mark.parametrize("builder", ["python", "auto"])
+def test_probabilities_beyond_float_range(tmp_path, builder):
+    # 1100 independent optional features and a mandatory one: 2**1100 configurations, beyond
+    # what a float can hold. Probabilities, core and dead features must still be exact.
+    lines = ["features", "    R", "        mandatory", "            M", "        optional"]
+    lines += [f"            F{i}" for i in range(1100)]
+    path = tmp_path / "wide.uvl"
+    path.write_text("\n".join(lines) + "\n")
+    feature_model = UVLReader(str(path)).transform()
+    bdd_model = FmToBDD(feature_model, builder=builder).transform()
+    assert BDDConfigurationsNumber().execute(bdd_model).get_result() == 2 ** 1100
+    probabilities = BDDFeatureInclusionProbability().execute(bdd_model).get_result()
+    assert probabilities["R"] == 1.0 and probabilities["M"] == 1.0
+    assert all(probabilities[f"F{i}"] == 0.5 for i in range(1100))
+    assert sorted(BDDCoreFeatures().execute(bdd_model).get_result()) == ["M", "R"]
+    assert BDDDeadFeatures().execute(bdd_model).get_result() == []
