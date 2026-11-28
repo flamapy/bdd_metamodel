@@ -9,6 +9,9 @@ from flamapy.core.models import VariabilityModel
 from flamapy.core.transformations import CacheableModelToModel
 from flamapy.metamodels.fm_metamodel.models import FeatureModel
 from flamapy.metamodels.fm_metamodel.transformations import FMSecureFeaturesNames
+from flamapy.metamodels.fm_metamodel.transformations.constraint_support import (
+    warn_non_boolean_constraints,
+)
 from flamapy.metamodels.bdd_metamodel.models import BDDModel
 from flamapy.metamodels.bdd_metamodel.models.bdd_model import DD_BACKEND
 from flamapy.metamodels.bdd_metamodel.models.utils import PLModel
@@ -162,6 +165,9 @@ class FmToBDD(CacheableModelToModel):
 
     def transform(self) -> BDDModel:
         _check_constraint_features(cast(FeatureModel, self.source_model))
+        # The BDD encodes the Boolean constraints only: say so when others are left out
+        # (flamapy/flamapy#5).
+        warn_non_boolean_constraints(cast(FeatureModel, self.source_model), 'BDD encoding')
         fm_secure_names_op = FMSecureFeaturesNames(self.source_model)
         secured_model = fm_secure_names_op.transform()
 

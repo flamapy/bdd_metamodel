@@ -28,8 +28,10 @@ def test_declared_features_still_compile(tmp_path) -> None:
     assert BDDSatisfiable().execute(model).get_result()
 
 
-def test_arithmetic_constraints_are_not_checked(tmp_path) -> None:
-    # The BDD encodes only the logical constraints; one over an attribute is left out, not rejected
-    model = _bdd(tmp_path, 'features\n    R\n        optional\n            A {Price 5}\n'
-                           'constraints\n    A.Price > 3\n')
+def test_arithmetic_constraints_are_left_out_with_a_warning(tmp_path) -> None:
+    # The BDD encodes only the logical constraints; one over an attribute is left out, not
+    # rejected, and the transformation says so (flamapy/flamapy#5)
+    with pytest.warns(UserWarning, match='BDD encoding leaves out the 1 non-Boolean'):
+        model = _bdd(tmp_path, 'features\n    R\n        optional\n            A {Price 5}\n'
+                               'constraints\n    A.Price > 3\n')
     assert BDDSatisfiable().execute(model).get_result()
