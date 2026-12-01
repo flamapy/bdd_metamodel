@@ -73,8 +73,8 @@ class FeatureInclusionEngine:
     def run(self) -> dict[str, Fraction]:
         if not self.rem_vars:  # a full, satisfying assignment: the one solution
             self.total_sat = 1
-            self.true_counts = {self.bdd_model.vars_features[v]: 1 if self.assignment.get(v) else 0
-                                for v in self.bdd_model.vars_order}
+            self.true_counts = {feat: 1 if self.assignment.get(var) else 0
+                                for var, feat in self.bdd_model.vars_features.items()}
             return {feat: Fraction(count) for feat, count in self.true_counts.items()}
 
         internal_nodes = self._get_internal_nodes()
@@ -184,8 +184,9 @@ class FeatureInclusionEngine:
         Also fills `true_counts`: the number of solutions that select each variable.
         """
         final_fip: dict[str, Fraction] = {}
-        for var in self.bdd_model.vars_order:
-            feat = self.bdd_model.vars_features[var]
+        # Declaration order, not vars_order: the BDD level order changes with (dynamic)
+        # reordering and the builder, and the results must not.
+        for var, feat in self.bdd_model.vars_features.items():
             if var in self.assignment:
                 count_v1 = self.total_sat if self.assignment[var] else 0
             else:
@@ -243,7 +244,7 @@ def feature_inclusion_fractions(bdd_model: BDDModel,
     """Exact inclusion probability of each feature, as a Fraction."""
     engine = _run_engine(bdd_model, assignment)
     if engine is None:
-        return {bdd_model.vars_features[var]: Fraction(0) for var in bdd_model.vars_order}
+        return {feat: Fraction(0) for feat in bdd_model.vars_features.values()}
     return engine.run()
 
 
@@ -257,7 +258,7 @@ def feature_inclusion_counts(bdd_model: BDDModel,
     """
     engine = _run_engine(bdd_model, assignment)
     if engine is None:
-        return 0, {bdd_model.vars_features[var]: 0 for var in bdd_model.vars_order}
+        return 0, dict.fromkeys(bdd_model.vars_features.values(), 0)
     engine.run()
     return engine.total_sat, engine.true_counts
 
