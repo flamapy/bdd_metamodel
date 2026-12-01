@@ -11,6 +11,8 @@ env:
   FLAMAPY_FW_REF: ${{ (contains(fromJSON('["main", "master"]'), github.base_ref || github.ref_name) || (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, 'dev'))) && 'master' || 'develop' }}
   FM_METAMODEL_REF: ${{ (contains(fromJSON('["main", "master"]'), github.base_ref || github.ref_name) || (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, 'dev'))) && 'master' || 'develop' }}
   PYSAT_METAMODEL_REF: ${{ (contains(fromJSON('["main", "master"]'), github.base_ref || github.ref_name) || (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, 'dev'))) && 'master' || 'develop' }}
+  # flamapy-cudd (the fast extra) has its own version line; its stable branch is main.
+  CUDD_NATIVE_REF: ${{ (contains(fromJSON('["main", "master"]'), github.base_ref || github.ref_name) || (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, 'dev'))) && 'main' || 'develop' }}
 
 jobs:
   ruff:
@@ -60,6 +62,10 @@ jobs:
         # dd's Linux wheels include CUDD: the autoref job rebuilds dd from source without it, the
         # cudd job builds it against CUDD explicitly.
         dd-engine: [autoref, cudd]
+        # Without and with the fast extra (flamapy-cudd): FmToBDD uses the native builder
+        # whenever it is installed, so the whole suite must pass both ways.
+        fast: [without, with]
+    name: pytest (dd ${{ matrix.dd-engine }}, ${{ matrix.fast }} fast)
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.11
@@ -92,6 +98,14 @@ jobs:
           pip install cython setuptools wheel
           DD_FETCH=1 DD_CUDD=1 pip install --force-reinstall --no-deps --no-build-isolation \
             --no-binary dd "dd==0.6.0"
+      - name: Install the fast extra (flamapy-cudd)
+        if: matrix.fast == 'with'
+        run: |
+          pip install "git+https://github.com/flamapy/cudd_native@${CUDD_NATIVE_REF}"
+          python -c "import flamapy_cudd; print(flamapy_cudd.__version__)"
+      - name: Check the BDD builder
+        run: |
+          python -c "from flamapy.metamodels.bdd_metamodel.transformations.fm_to_bdd import _native_module as m; b = 'with' if m() else 'without'; print(b); assert b == '${{ matrix.fast }}'"
       - name: Check the dd engine
         run: |
           python -c "from flamapy.metamodels.bdd_metamodel.models.bdd_model import DD_BACKEND as b; print(b); assert b == '${{ matrix.dd-engine }}'"
