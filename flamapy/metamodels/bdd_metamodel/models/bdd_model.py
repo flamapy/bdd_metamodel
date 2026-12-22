@@ -1,8 +1,12 @@
+import contextlib
 import importlib
 import logging
+import os
 import sys
+import tempfile
+import threading
 from enum import Enum
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Iterator, Optional
 
 try:
     from dd.cudd import BDD
@@ -12,6 +16,33 @@ except ImportError:
 from flamapy.core.models import VariabilityModel
 
 logger = logging.getLogger(__name__)
+
+_json_files: Any = importlib.import_module('dd._copy')
+_json_lock = threading.Lock()
+
+
+def _new_json_lock() -> None:
+    global _json_lock  # noqa: PLW0603  pylint: disable=global-statement
+    _json_lock = threading.Lock()  # in a forked child, whoever held the old one is not there
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_new_json_lock)
+
+
+@contextlib.contextmanager
+def _private_shelf() -> Iterator[None]:
+    """dd reads and writes JSON with a temporary folder of a fixed name in the current
+    directory, and fails if it is there: because another process is using it, or because one
+    was killed. Give it a new folder each time."""
+    with _json_lock, tempfile.TemporaryDirectory(prefix='flamapy_bdd_') as folder:
+        original = _json_files.SHELVE_DIR
+        _json_files.SHELVE_DIR = os.path.join(folder, 'shelf')
+        try:
+            yield
+        finally:
+            _json_files.SHELVE_DIR = original
+
 
 # The dd engine in use: 'cudd' (C extension, only when dd is built against CUDD) or the
 # pure-Python 'autoref'. dd's Linux x86_64 wheels include CUDD; elsewhere `pip install dd` builds
@@ -210,10 +241,11 @@ class BDDModel(VariabilityModel):
                  path: str,
                  roots: Optional[Any] = None,
                  filetype: Optional[str] = None) -> None:
-        if filetype is None:
-            filetype = self.bdd.dump(filename=path, roots=roots)
-        else:
-            self.bdd.dump(filename=path, roots=roots, filetype=filetype)
+        with _private_shelf():
+            if filetype is None:
+                self.bdd.dump(filename=path, roots=roots)
+            else:
+                self.bdd.dump(filename=path, roots=roots, filetype=filetype)
 
     @staticmethod
     def load_bdd(path: str, vars: Optional[list[str]] = None) -> 'BDDModel':
@@ -222,7 +254,8 @@ class BDDModel(VariabilityModel):
             ensure_recursion_limit(len(vars))
             for var in vars:
                 bdd_model.bdd.declare(var)
-        roots = bdd_model.bdd.load(path)
+        with _private_shelf():
+            roots = bdd_model.bdd.load(path)
         if isinstance(roots, dict):
             bdd_model.root = next(iter(roots.values()))
         elif isinstance(roots, list):
