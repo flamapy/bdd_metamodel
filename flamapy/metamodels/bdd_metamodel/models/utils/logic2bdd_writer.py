@@ -16,6 +16,7 @@ groups, which CUDD builds directly instead of from pairwise clauses.
 import itertools
 from dataclasses import dataclass, field
 
+from flamapy.core.exceptions import FlamaException
 from flamapy.core.models.ast import ASTOperation, Node
 from flamapy.metamodels.fm_metamodel.models import Constraint, FeatureModel, Relation
 
@@ -122,4 +123,4 @@ def _node_text(node: Node, to_l2b: dict[str, str]) -> str:
         return f"(({left} or {right}) and (not ({left} and {right})))"
     if operation in _BINARY:
         return f"({left} {_BINARY[operation]} {right})"
-    raise ValueError(f"Operation {operation} is not supported by Logic2BDD.")
+    raise FlamaException(f"Operation {operation} is not supported by Logic2BDD.")
