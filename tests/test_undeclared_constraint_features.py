@@ -12,7 +12,9 @@ from flamapy.metamodels.bdd_metamodel.operations import BDDSatisfiable
 def _bdd(tmp_path, text: str):
     src = tmp_path / 'model.uvl'
     src.write_text(text)
-    return FmToBDD(UVLReader(str(src)).transform()).transform()
+    # Read even when malformed: the encoding has a check of its own.
+    model = UVLReader(str(src), allow_malformed_model=True).transform()
+    return FmToBDD(model).transform()
 
 
 @pytest.mark.parametrize('constraint', ['B', 'x.B', 'A => Ghost'],

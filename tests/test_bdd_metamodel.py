@@ -688,7 +688,7 @@ def test_names_sanitizing_to_the_same_string_are_distinct_variables(tmp_path):
 def test_repeated_feature_names_are_rejected(tmp_path):
     path = tmp_path / "repeated.uvl"
     path.write_text(_REPEATED_NAMES_UVL)
-    feature_model = UVLReader(str(path)).transform()
+    feature_model = UVLReader(str(path), allow_malformed_model=True).transform()
     with pytest.raises(FlamaException, match="repeated feature name"):
         FmToBDD(feature_model).transform()
 

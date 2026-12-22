@@ -39,11 +39,10 @@ def configurations(
         care_vars = set(bdd_model.vars_order)
         elements = {}
     else:
-        values = {bdd_model.features_vars[f]: selected
-                  for f, selected in partial_config.elements.items()}
+        elements = partial_config.selections(bdd_model.features_vars)
+        values = {bdd_model.features_vars[f]: selected for f, selected in elements.items()}
         u_func = bdd_model.bdd.let(values, bdd_model.root)
         care_vars = set(bdd_model.vars_order) - set(values.keys())
-        elements = partial_config.elements.items()
 
     configs = []
     for assignment in bdd_model.bdd.pick_iter(u_func, care_vars=care_vars):

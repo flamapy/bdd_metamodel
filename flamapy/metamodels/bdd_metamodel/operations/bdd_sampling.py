@@ -7,6 +7,9 @@ from flamapy.core.exceptions import FlamaException
 from flamapy.core.operations import Sampling
 from flamapy.metamodels.configuration_metamodel.models import Configuration
 from flamapy.metamodels.bdd_metamodel.models import BDDModel
+from flamapy.metamodels.bdd_metamodel.operations.bdd_feature_inclusion_probability import (
+    partial_assignment,
+)
 
 
 class BDDSampling(Sampling):
@@ -50,12 +53,7 @@ class BDDSampling(Sampling):
         # Handle partial configuration
         assignment = None
         if self._partial_configuration is not None:
-            assignment = {bdd_model.features_vars[feat]: selected
-                          for feat, selected in self._partial_configuration.elements.items()}
-            if self._partial_configuration.is_full:
-                for feature in bdd_model.features_vars.keys():
-                    if feature not in self._partial_configuration.elements:
-                        assignment[bdd_model.features_vars[feature]] = False
+            assignment = partial_assignment(bdd_model, self._partial_configuration)
         self._result = get_random_solutions(
             bdd_model, self._sample_size, self._with_replacement, assignment
         )

@@ -210,9 +210,9 @@ def partial_assignment(bdd_model: BDDModel,
     """The BDD variable assignment of a (partial or full) configuration, or None."""
     if configuration is None:
         return None
-    configuration.check_elements(bdd_model.features_vars)
+    selections = configuration.selections(bdd_model.features_vars)
     assignment = {bdd_model.features_vars[feat]: selected
-                  for feat, selected in configuration.elements.items()}
+                  for feat, selected in selections.items()}
     if configuration.is_full:
         for feature in bdd_model.features_vars.keys():
             if feature not in configuration.elements:

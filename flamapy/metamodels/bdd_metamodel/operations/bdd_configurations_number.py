@@ -38,10 +38,10 @@ def configurations_number(
         u_func = bdd_model.root
         n_vars = len(bdd_model.vars_order)
     else:
-        partial_configuration.check_elements(bdd_model.features_vars)
+        selections = partial_configuration.selections(bdd_model.features_vars)
         values = {
             bdd_model.features_vars[f]: selected
-            for f, selected in partial_configuration.elements.items()
+            for f, selected in selections.items()
         }
         if partial_configuration.is_full:
             for feature, variable in bdd_model.features_vars.items():
