@@ -5,6 +5,7 @@ import tempfile
 import pytest
 
 from flamapy.core.discover import DiscoverMetamodels
+from flamapy.core.exceptions import FlamaException
 from flamapy.core.operations import Commonality
 from flamapy.core.planner import _implements
 from flamapy.metamodels.configuration_metamodel.models import Configuration
@@ -109,3 +110,15 @@ def test_commonality_factor_keeps_its_2_8_name():
     factor = BDDCommonalityFactor()
     factor.set_configuration(Configuration({'Camera': True}))
     assert factor.execute(bdd).commonality_factor() == _commonality(bdd, {'Camera': True})
+
+
+def test_an_unknown_feature_is_named():
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, 'm.uvl')
+        with open(path, 'w', encoding='utf-8') as file:
+            file.write(SMARTWATCH)
+        bdd_model = FmToBDD(UVLReader(path).transform()).transform()
+    operation = BDDCommonality()
+    operation.set_configuration(Configuration({'Camra': True}))
+    with pytest.raises(FlamaException, match=r"not in the model: Camra \(did you mean 'Camera'"):
+        operation.execute(bdd_model)
