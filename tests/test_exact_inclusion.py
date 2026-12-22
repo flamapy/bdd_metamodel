@@ -21,7 +21,6 @@ from flamapy.metamodels.bdd_metamodel.operations import (
     BDDCoreFeatures,
     BDDDeadFeatures,
     BDDFeatureInclusionProbability,
-    BDDMetrics,
     BDDPureOptionalFeatures,
     BDDVariantFeatures,
 )
@@ -77,17 +76,6 @@ def test_almost_dead_feature_is_not_dead():
     sat = FmToPysat(fm).transform()
     assert sorted(BDDDeadFeatures().execute(bdd).get_result()) == \
         sorted(PySATDeadFeatures().execute(sat).get_result())
-
-
-def test_metrics_use_the_exact_probabilities():
-    n = 60
-    fm = _fm(n, _each(n, '!F => {}'))
-    bdd = FmToBDD(fm).transform()
-    operation = BDDMetrics()
-    operation.only_these_metrics(['core_features', 'dead_features'])
-    metrics = {m['name']: m['result'] for m in operation.calculate_metamodel_metrics(bdd)}
-    assert 'F' not in metrics['Core features']
-    assert 'F' not in metrics['Dead features']
 
 
 def test_pure_optional_is_exactly_one_half():

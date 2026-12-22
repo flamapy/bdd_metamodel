@@ -13,7 +13,6 @@ from .bdd_unique_features import BDDUniqueFeatures
 from .bdd_variability import BDDVariability
 from .bdd_commonality_factor import BDDCommonality, BDDCommonalityFactor
 from .bdd_homogeneity import BDDHomogeneity
-from .bdd_metrics import BDDMetrics
 from .bdd_satisfiable_configuration import BDDSatisfiableConfiguration
 from .bdd_false_optional_features import BDDFalseOptionalFeatures
 from .bdd_configurations_with_n_features import BDDConfigurationsWithNFeatures
@@ -31,7 +30,6 @@ __all__ = [
     "BDDFalseOptionalFeatures",
     "BDDFeatureInclusionProbability",
     "BDDHomogeneity",
-    "BDDMetrics",
     "BDDProductDistribution",
     "BDDPureOptionalFeatures",
     "BDDSampling",

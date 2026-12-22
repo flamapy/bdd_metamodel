@@ -11,7 +11,6 @@ from flamapy.metamodels.bdd_metamodel.operations import (
     BDDCoreFeatures,
     BDDDeadFeatures,
     BDDHomogeneity,
-    BDDMetrics,
     BDDSatisfiableConfiguration,
     BDDUniqueFeatures,
 )
@@ -120,21 +119,3 @@ def test_satisfiable_configuration_without_counting():
     full.is_full = True
     operation.set_configuration(full)
     assert operation.execute(bdd).get_result() is True
-
-
-def test_metrics_agree_with_the_operations():
-    bdd = _read('resources/models/uvl_models/Pizzas_complex.uvl')
-    operation = BDDMetrics()
-    operation.only_these_metrics(['unique_features', 'homogeneity', 'configurations_number',
-                                  'core_features', 'dead_features'])
-    metrics = {m['name']: m['result'] for m in operation.calculate_metamodel_metrics(bdd)}
-    assert metrics['Unique features'] == BDDUniqueFeatures().execute(bdd).get_result()
-    assert metrics['Homogeneity'] == pytest.approx(BDDHomogeneity().execute(bdd).get_result())
-    assert metrics['Configurations number'] == 25
-    assert metrics['Core features'] == BDDCoreFeatures().execute(bdd).get_result()
-    assert metrics['Dead features'] == BDDDeadFeatures().execute(bdd).get_result()
-    assert operation._prod_dist_op is None  # the product distribution was not needed
-    operation.only_these_metrics(['product_distribution', 'descriptive_statistics'])
-    metrics = {m['name']: m['result'] for m in operation.calculate_metamodel_metrics(bdd)}
-    assert sum(metrics['Product distribution']) == 25
-    assert metrics['Descriptive statistics']['Min'] >= 0
