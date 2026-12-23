@@ -2,8 +2,10 @@ import os
 import tempfile
 from typing import Optional
 
+from flamapy.core.exceptions import FlamaException
 from flamapy.core.transformations import ModelToText
 from flamapy.metamodels.bdd_metamodel.models import BDDModel
+from flamapy.metamodels.bdd_metamodel.models.bdd_model import DD_BACKEND
 
 
 class DDDMPWriter(ModelToText):
@@ -17,6 +19,10 @@ class DDDMPWriter(ModelToText):
         self._source_model: BDDModel = source_model
 
     def transform(self) -> str:
+        if DD_BACKEND != "cudd":
+            raise FlamaException(
+                "This installation cannot write DDDMP: it needs 'dd' built with CUDD (dd.cudd), "
+                "and this one only has the Python engine. Save the BDD with JSONWriter instead.")
         if self._path is None:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf8") as file:
                 self._source_model.save_bdd(file.name,

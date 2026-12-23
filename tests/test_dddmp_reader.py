@@ -4,6 +4,7 @@ import tempfile
 
 import pytest
 
+from flamapy.core.exceptions import FlamaException
 from flamapy.metamodels.fm_metamodel.transformations import UVLReader
 from flamapy.metamodels.bdd_metamodel.models.bdd_model import DD_BACKEND
 from flamapy.metamodels.bdd_metamodel.operations import (
@@ -11,7 +12,7 @@ from flamapy.metamodels.bdd_metamodel.operations import (
     BDDCoreFeatures,
     BDDDeadFeatures,
 )
-from flamapy.metamodels.bdd_metamodel.transformations import DDDMPReader, FmToBDD
+from flamapy.metamodels.bdd_metamodel.transformations import DDDMPReader, DDDMPWriter, FmToBDD
 from flamapy.metamodels.bdd_metamodel.transformations.dddmp_reader import (
     dddmp_v3_to_v2,
     load_dddmp,
@@ -67,9 +68,6 @@ def test_v3_without_varnames_converts(tmp_path):
                                       "resources/models/uvl_models/Truck.uvl",
                                       "resources/models/uvl_models/Trimesh_NFM.uvl"])
 def test_python_loader_reads_cudd_dumps(uvl_path):
-    # pylint: disable=import-outside-toplevel
-    from flamapy.metamodels.bdd_metamodel.transformations import DDDMPWriter
-
     feature_model = UVLReader(uvl_path).transform()
     # Dynamic reordering leaves levels that differ from the declaration order.
     model = FmToBDD(feature_model, builder="python", reorder=True).transform()
@@ -84,3 +82,12 @@ def test_python_loader_reads_cudd_dumps(uvl_path):
         if isinstance(expected, list):
             expected, result = sorted(expected), sorted(result)
         assert result == expected
+
+
+@pytest.mark.skipif(DD_BACKEND == "cudd", reason="dd built with CUDD can write DDDMP")
+def test_writing_dddmp_without_cudd_says_what_is_missing(tmp_path):
+    path = tmp_path / "model.dddmp"
+    model = FmToBDD(UVLReader("resources/models/uvl_models/Pizzas.uvl").transform()).transform()
+    with pytest.raises(FlamaException, match="needs 'dd' built with CUDD.*JSONWriter"):
+        DDDMPWriter(str(path), model).transform()
+    assert not path.exists()
