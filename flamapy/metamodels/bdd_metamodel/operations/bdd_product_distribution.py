@@ -179,7 +179,7 @@ def _compute_dispersion(prod_dist: list[int],
                         mean: float,
                         median: float) -> dict[str, Any]:
     """Calculates Variance and MAD in a second pass."""
-    sum_squared_diff = 0.0
+    variance = 0.0
 
     # For MAD (Median Absolute Deviation) we need the median of |x_i - median|
     # We build a frequency distribution of the deviations
@@ -187,14 +187,14 @@ def _compute_dispersion(prod_dist: list[int],
 
     for i, count in enumerate(prod_dist):
         if count > 0:
-            # For Standard Deviation
-            sum_squared_diff += count * (i - mean) ** 2
+            # For Standard Deviation (the counts may be too large for a float, their share is not)
+            variance += count / total * (i - mean) ** 2
 
             # For MAD: we group by magnitude of deviation
             dev = abs(i - median)
             abs_deviations_dist[dev] = abs_deviations_dist.get(dev, 0) + count
 
-    std_dev = (sum_squared_diff / total) ** 0.5
+    std_dev = variance ** 0.5
     mad = _calculate_median_from_dist(abs_deviations_dist, total)
 
     return {
