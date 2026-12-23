@@ -13,12 +13,17 @@ writer avoids:
 Groups use Logic2BDD's n-ary operators: `mux(...)` (at most one) for alternative and mutex
 groups, which CUDD builds directly instead of from pairwise clauses.
 """
-import itertools
 from dataclasses import dataclass, field
 
 from flamapy.core.exceptions import FlamaException
 from flamapy.core.models.ast import ASTOperation, Node
 from flamapy.metamodels.fm_metamodel.models import Constraint, FeatureModel, Relation
+from flamapy.metamodels.fm_metamodel.models.group_clauses import (
+    at_least_sets,
+    at_most_sets,
+    group_bounds,
+    is_large_group,
+)
 
 
 @dataclass
@@ -39,8 +44,13 @@ class Logic2BDDInput:
 
 
 def feature_model_to_logic2bdd(feature_model: FeatureModel,
-                               order: list[str]) -> Logic2BDDInput:
-    """Translate `feature_model` (with sanitized names) using the variable order `order`."""
+                               order: list[str],
+                               large_groups_apart: bool = False) -> Logic2BDDInput:
+    """Translate `feature_model` (with sanitized names) using the variable order `order`.
+
+    `large_groups_apart` leaves out the bounds of the large [min..max] groups, as in
+    `PLModel.build_from_feature_model`: Logic2BDD has no operator that counts.
+    """
     names = {f"v{index}": var for index, var in enumerate(order)}
     to_l2b = {var: name for name, var in names.items()}
     result = Logic2BDDInput(variables=list(order), names=names)
@@ -49,7 +59,7 @@ def feature_model_to_logic2bdd(feature_model: FeatureModel,
     result.expressions.append(to_l2b[feature_model.root.name])
     for feature in feature_model.get_features():
         for relation in feature.get_relations():
-            result.expressions.extend(_relation_lines(relation, to_l2b))
+            result.expressions.extend(_relation_lines(relation, to_l2b, large_groups_apart))
     for constraint in feature_model.get_logical_constraints():
         result.expressions.append(_constraint_line(constraint, to_l2b))
     return result
@@ -59,7 +69,8 @@ def _or(items: list[str]) -> str:
     return items[0] if len(items) == 1 else "(" + " or ".join(items) + ")"
 
 
-def _relation_lines(relation: Relation, to_l2b: dict[str, str]) -> list[str]:
+def _relation_lines(relation: Relation, to_l2b: dict[str, str],
+                    large_groups_apart: bool) -> list[str]:
     parent = to_l2b[relation.parent.name]
     children = list(dict.fromkeys(to_l2b[child.name] for child in relation.children))
     at_most_one = [f"mux({', '.join(children)})"] if len(children) > 1 else []
@@ -75,24 +86,20 @@ def _relation_lines(relation: Relation, to_l2b: dict[str, str]) -> list[str]:
     elif relation.is_mutex():
         lines = [*(f"({child} -> {parent})" for child in children), *at_most_one]
     else:
-        lines = _cardinality_lines(parent, children, relation.card_min, relation.card_max)
+        lines = _cardinality_lines(parent, children, group_bounds(relation), large_groups_apart)
     return lines
 
 
-def _cardinality_lines(parent: str, children: list[str], card_min: int,
-                       card_max: int) -> list[str]:
-    """The same constraints as PLModel, not the same clauses: every selection outside
-    [min, max] under the parent is forbidden, and "no child without its parent" is one
-    ``child -> parent`` line per child where PLModel enumerates the subsets."""
-    card_max = len(children) if card_max == -1 else card_max
+def _cardinality_lines(parent: str, children: list[str], bounds: tuple[int, int],
+                       large_groups_apart: bool) -> list[str]:
+    """The same clauses as PLModel, one per line."""
+    card_min, card_max = bounds
     lines = [f"({child} -> {parent})" for child in children]
-    for size in range(len(children) + 1):
-        if card_min <= size <= card_max:
-            continue
-        for selected in itertools.combinations(children, size):
-            literals = [f"(not {parent})"]
-            literals += [f"(not {child})" if child in selected else child for child in children]
-            lines.append(_or(literals))
+    if large_groups_apart and is_large_group(len(children), card_min, card_max):
+        return lines
+    lines += [_or([f"(not {parent})", *some]) for some in at_least_sets(children, card_min)]
+    lines += [_or([f"(not {child})" for child in some])
+              for some in at_most_sets(children, card_max)]
     return lines
 
 

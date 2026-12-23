@@ -1,8 +1,13 @@
-import itertools
 from dataclasses import dataclass
 
 from flamapy.core.models.ast import ASTOperation
 from flamapy.metamodels.fm_metamodel.models import FeatureModel, Relation, Constraint
+from flamapy.metamodels.fm_metamodel.models.group_clauses import (
+    at_least_sets,
+    at_most_sets,
+    group_bounds,
+    is_large_group,
+)
 
 
 @dataclass(frozen=True)
@@ -40,9 +45,19 @@ class PLModel():
         self.variables: list[str] = []
         self.clauses: list[PLClause] = []
         self.logic_connectives: dict[str, str] = logic_connectives
+        self.large_groups: list[Relation] = []
+        self._large_groups_apart: bool = False
 
-    def build_from_feature_model(self, fm_model: FeatureModel) -> str:
-        """Builds a PL formula from a feature model."""
+    def build_from_feature_model(self, fm_model: FeatureModel,
+                                 large_groups_apart: bool = False) -> str:
+        """Builds a PL formula from a feature model.
+
+        With `large_groups_apart`, the formula leaves out the bounds of the [min..max] groups
+        that would need too many clauses, and lists those groups in `large_groups`: the caller
+        must add their bounds (see `BDDModel.restrict_group`).
+        """
+        self.large_groups = []
+        self._large_groups_apart = large_groups_apart
         self.variables = self._tree_preorder(fm_model)
         self.clauses = self._get_clauses(fm_model)
         self.formula = f" {self.logic_connectives['AND']} ".join(
@@ -167,41 +182,21 @@ class PLModel():
 
     def _get_cardinality_formula(self, relation: Relation) -> str:
         parent = relation.parent.name
-        children = [child.name for child in relation.children]
+        children = list(dict.fromkeys(child.name for child in relation.children))
         not_str = self.logic_connectives['NOT']
-        and_str = self.logic_connectives['AND']
-        or_str = self.logic_connectives['OR']
+        or_str = f" {self.logic_connectives['OR']} "
+        card_min, card_max = group_bounds(relation)
 
-        card_min = relation.card_min
-        card_max = relation.card_max if relation.card_max != -1 else len(children)
-        all_clauses = []
-
-        # 1. If the parent is active, prohibit combinations outside the range [min..max]
-        for val in range(len(children) + 1):
-            if val < card_min or val > card_max:
-                for combination in itertools.combinations(children, val):
-                    # To prohibit an exact combination: (NOT parent OR NOT child1 OR child2...)
-                    clause_parts = [f"{not_str}{parent}"]
-                    for child in children:
-                        if child in combination:
-                            clause_parts.append(f"{not_str}{child}")
-                        else:
-                            clause_parts.append(child)
-                    all_clauses.append(f"({f' {or_str} '.join(clause_parts)})")
-
-        # 2. If the parent is inactive, NO child can be active (or combinations not allowed)
-        # Following the logic of the first script to maintain consistency:
-        for val in range(1, len(children) + 1):
-            for combination in itertools.combinations(children, val):
-                clause_parts = [parent]
-                for child in children:
-                    if child in combination:
-                        clause_parts.append(f"{not_str}{child}")
-                    else:
-                        clause_parts.append(child)
-                all_clauses.append(f"({f' {or_str} '.join(clause_parts)})")
-
-        return f" {and_str} ".join(all_clauses)
+        # Every selected child implies the parent.
+        clauses = [[f"{not_str}{child}", parent] for child in children]
+        if self._large_groups_apart and is_large_group(len(children), card_min, card_max):
+            self.large_groups.append(relation)
+        else:
+            clauses += [[f"{not_str}{parent}", *some] for some in at_least_sets(children, card_min)]
+            clauses += [[f"{not_str}{child}" for child in some]
+                        for some in at_most_sets(children, card_max)]
+        return f" {self.logic_connectives['AND']} ".join(
+            f"({or_str.join(clause)})" for clause in clauses)
 
     def _get_constraint_formula(self, ctc: Constraint) -> str:
         """Write a logical constraint with this model's connectives.

@@ -182,6 +182,24 @@ class BDDModel(VariabilityModel):
         # Operations rely on vars_order[i] being the variable at level i.
         self.vars_order = sorted(variables, key=self.bdd.level_of_var)
 
+    def restrict_group(self, parent: str, children: list[str],
+                       card_min: int, card_max: int) -> None:
+        """Conjoin "if `parent` is selected, so are card_min..card_max of the `children`".
+
+        The BDD of the group counts the selected children level by level, so it has at most
+        len(children) * (card_max + 1) nodes, where clauses would be a combinatorial number.
+        """
+        bdd = self.bdd
+        ensure_recursion_limit(len(self.vars_order))
+        # within[n]: whether the bounds hold when n of the children above are selected.
+        within = [bdd.true if card_min <= n <= card_max else bdd.false
+                  for n in range(len(children) + 1)]
+        for child in sorted(children, key=bdd.level_of_var, reverse=True):
+            selected = bdd.var(child)
+            within = [bdd.ite(selected, within[n + 1], within[n])
+                      for n in range(len(within) - 1)]
+        self.root = self.root & (~bdd.var(parent) | within[0])
+
     def get_expression(self) -> str:
         """ Converts the BDD to a readable Boolean expression string."""
         return self.bdd.to_expr(self.root)

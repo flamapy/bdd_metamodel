@@ -8,6 +8,7 @@ from flamapy.core.exceptions import FlamaException
 from flamapy.core.models import VariabilityModel
 from flamapy.core.transformations import CacheableModelToModel
 from flamapy.metamodels.fm_metamodel.models import FeatureModel
+from flamapy.metamodels.fm_metamodel.models.group_clauses import group_bounds
 from flamapy.metamodels.fm_metamodel.transformations import FMSecureFeaturesNames
 from flamapy.metamodels.fm_metamodel.transformations.constraint_support import (
     warn_non_boolean_constraints,
@@ -173,7 +174,7 @@ class FmToBDD(CacheableModelToModel):
         secured_model = fm_secure_names_op.transform()
 
         pl_model = PLModel()
-        formula = pl_model.build_from_feature_model(secured_model)
+        formula = pl_model.build_from_feature_model(secured_model, large_groups_apart=True)
         model_order = [feature.name for feature in secured_model.get_features()]
         order = variable_order(pl_model.variables, pl_model.clauses, self.var_order,
                                model_order)
@@ -192,6 +193,10 @@ class FmToBDD(CacheableModelToModel):
                 self.destination_model = None
         if self.destination_model is None:
             self.destination_model = self._build_python(pl_model, formula, order)
+        for group in pl_model.large_groups:
+            self.destination_model.restrict_group(
+                group.parent.name, list(dict.fromkeys(child.name for child in group.children)),
+                *group_bounds(group))
         _set_feature_mapping(self.destination_model, fm_secure_names_op, secured_model)
         self.source_model = secured_model
         return self.destination_model
@@ -205,7 +210,7 @@ class FmToBDD(CacheableModelToModel):
             load_dddmp_text,
         )
         native = cast(ModuleType, self._native)
-        l2b = feature_model_to_logic2bdd(secured_model, order)
+        l2b = feature_model_to_logic2bdd(secured_model, order, large_groups_apart=True)
         names = {var: name for name, var in l2b.names.items()}
         text = native.compile_bdd([names[var] for var in order], l2b.expressions)
         return load_dddmp_text(text, l2b.names)
