@@ -1,5 +1,5 @@
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, cast, Any
 
 from flamapy.core.models import VariabilityModel
@@ -60,6 +60,9 @@ class BDDSampling(Sampling):
         return self
 
 
+Step = tuple[Any, float, tuple[Any, bool], tuple[Any, bool]]
+
+
 @dataclass
 class SamplingContext:
     target_root: Any
@@ -67,6 +70,9 @@ class SamplingContext:
     s_count: dict[Any, tuple[int, int]]
     assignment: dict[str, bool]
     vars_features: dict[str, Any]
+    # Per (node, parity) visited: its variable and probability of selecting it, and the next
+    # (node, parity) when it is deselected and when it is selected.
+    steps: dict[tuple[Any, bool], Step] = field(default_factory=dict)
 
 
 def get_random_solutions(bdd_model: BDDModel,
@@ -175,26 +181,30 @@ def _sample_one_config(actual_root: Any,
                        ctx: SamplingContext) -> dict[Any, bool]:
     """Generates a single valid configuration by traversing the BDD."""
     config = {}
-    u = actual_root
-    n_rem = len(ctx.remaining_vars)
-    for i, var in enumerate(ctx.remaining_vars):
-        if u.var == var:
-            s_low, s_high = ctx.s_count[u]
-            # Adjust if the path has odd parity
-            if is_negated:
-                s_low_eff = (2 ** (n_rem - i - 1)) - s_low
-                s_high_eff = (2 ** (n_rem - i - 1)) - s_high
-            else:
-                s_low_eff, s_high_eff = s_low, s_high
-
-            if random.random() < (s_high_eff / (s_low_eff + s_high_eff)):
-                config[var], edge = True, u.high
-            else:
-                config[var], edge = False, u.low
-
-            if edge.negated:
-                is_negated = not is_negated
-            u = ~edge if edge.negated else edge
+    state = (actual_root, is_negated)
+    node_var, probability, low, high = _step(state, ctx)
+    for var in ctx.remaining_vars:
+        if node_var == var:
+            config[var] = random.random() < probability
+            state = high if config[var] else low
+            node_var, probability, low, high = ctx.steps.get(state) or _step(state, ctx)
         else:
             config[var] = random.choice([True, False])
     return config
+
+
+def _step(state: tuple[Any, bool], ctx: SamplingContext) -> Step:
+    """What the traversal needs to know at a node, computed the first time it gets there."""
+    node, is_negated = state
+    if node.var is None:
+        step: Step = (None, 0.0, state, state)
+    else:
+        s_low, s_high = ctx.s_count[node]
+        if is_negated:  # the path has odd parity
+            solutions = 2 ** (len(ctx.remaining_vars) - ctx.remaining_vars.index(node.var) - 1)
+            s_low, s_high = solutions - s_low, solutions - s_high
+        low, high = ((~edge if edge.negated else edge, is_negated != edge.negated)
+                     for edge in (node.low, node.high))
+        step = (node.var, s_high / (s_low + s_high), low, high)
+    ctx.steps[state] = step
+    return step
