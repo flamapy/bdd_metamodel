@@ -27,7 +27,7 @@ dev = [
 ]
 # Native BDD construction (Logic2BDD on CUDD); FmToBDD uses it automatically.
 fast = [
-    "flamapy-cudd~=0.1",
+    "flamapy-cudd~=0.1,>=0.1.2",  # 0.1.1 crashes on some models without products
 ]
 
 # The traversal and exact-probability tests cross-check core, dead and false-optional
