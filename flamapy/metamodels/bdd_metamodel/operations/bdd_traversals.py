@@ -61,48 +61,6 @@ def satisfying_edges(state: State, level: dict[str, int], n_vars: int) -> Iterat
             yield sign, child, child_parity, level[child.var]
 
 
-def possible_literals(bdd_model: BDDModel,
-                      root: Optional[Any] = None) -> tuple[list[bool], list[bool]]:
-    """For each variable of `vars_order`, whether some model of `root` has it true / false.
-
-    Dead variables are those that cannot be true, core variables those that cannot be false.
-    `root` defaults to the model's root; a restricted root (`bdd.let`) works as well, in which
-    case the restricted variables are reported free (both values), as any other skipped variable.
-    """
-    bdd = bdd_model.bdd
-    if root is None:
-        root = bdd_model.root
-    level = _levels(bdd_model)
-    n_vars = len(bdd_model.vars_order)
-    if root == bdd.false:
-        return [False] * n_vars, [False] * n_vars
-    top = _regular(root)
-    if top.var is None:  # a tautology: every variable is free
-        return [True] * n_vars, [True] * n_vars
-    can_true = [False] * n_vars
-    can_false = [False] * n_vars
-    skipped = [0] * (n_vars + 1)  # difference array over levels
-
-    def skip(low: int, high: int) -> None:  # the levels strictly between are skipped
-        if high - low > 1:
-            skipped[low + 1] += 1
-            skipped[high] -= 1
-
-    skip(-1, level[top.var])  # the variables above the root, on every path
-    for state in reachable_states(root, level):
-        node_level = level[state[0].var]
-        for sign, _child, _parity, child_level in satisfying_edges(state, level, n_vars):
-            (can_true if sign else can_false)[node_level] = True
-            skip(node_level, child_level)
-    count = 0
-    for index in range(n_vars):
-        count += skipped[index]
-        if count > 0:
-            can_true[index] = True
-            can_false[index] = True
-    return can_true, can_false
-
-
 def _capped_solutions(states: list[State], level: dict[str, int],
                       n_vars: int) -> dict[Optional[State], int]:
     """Per state, its number of solutions over the variables from its own level on, capped at 2."""

@@ -14,6 +14,7 @@ except ImportError:
     from dd.autoref import BDD
 
 from flamapy.core.models import VariabilityModel
+from flamapy.metamodels.bdd_metamodel.models.compact_bdd import CompactBDD
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +143,17 @@ class BDDModel(VariabilityModel):
         self.vars_features: dict[str, str] = {}  # Mapping variable name -> feature name
         self.vars_order: list[str] = []  # Ordered list of variables according to the BDD
         self.original_model: Optional[VariabilityModel] = None
+        # The compact copy of the BDD, with the root and the variables it was read from
+        self._compact: Optional[tuple[Any, list[str], CompactBDD]] = None
+
+    def compact(self) -> CompactBDD:
+        """The BDD as lists of integers. It is read the first time and kept, so the operations
+        on the same model share it; it is read again if `root` or `vars_order` change."""
+        if (self._compact is None or self._compact[0] != self.root
+                or self._compact[1] != self.vars_order):
+            variables = list(self.vars_order)
+            self._compact = (self.root, variables, CompactBDD(self.root, variables))
+        return self._compact[2]
 
     def build_bdd(self, expression: str, variables: list[str]) -> None:
         """Built a BDD from an expression representing a logical formula."""

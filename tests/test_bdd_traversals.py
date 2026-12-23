@@ -12,6 +12,7 @@ from flamapy.metamodels.pysat_metamodel.operations import (
     PySATFalseOptionalFeatures,
 )
 from flamapy.metamodels.pysat_metamodel.transformations import FmToPysat
+from flamapy.metamodels.bdd_metamodel.models import CompactBDD
 from flamapy.metamodels.bdd_metamodel.operations import (
     BDDBackbone,
     BDDCoreFeatures,
@@ -21,10 +22,7 @@ from flamapy.metamodels.bdd_metamodel.operations import (
 from flamapy.metamodels.bdd_metamodel.operations.bdd_feature_inclusion_probability import (
     exact_feature_inclusion,
 )
-from flamapy.metamodels.bdd_metamodel.operations.bdd_traversals import (
-    possible_literals,
-    refuted_implications,
-)
+from flamapy.metamodels.bdd_metamodel.operations.bdd_traversals import refuted_implications
 from flamapy.metamodels.bdd_metamodel.transformations import FmToBDD
 
 
@@ -169,15 +167,15 @@ def test_refuted_implications_in_both_level_orders():
     pairs = [(var['A'], var['B']), (var['B'], var['A']), (var['Root'], var['A']),
              (var['A'], var['Root']), (var['B'], var['Root']), (var['Root'], var['B'])]
     assert refuted_implications(bdd, pairs) == [False, True, True, False, False, True]
-    can_true, can_false = possible_literals(bdd)
+    can_true, can_false = bdd.compact().possible_values()
     assert can_true == [True, True, True]
     assert can_false == [False, True, True]  # the root is core
 
 
-def test_possible_literals_on_a_restricted_root():
+def test_possible_values_on_a_restricted_root():
     _, bdd = _read_text(SMARTWATCH)
     restricted = bdd.bdd.let({bdd.features_vars['Camera']: True}, bdd.root)
-    can_true, can_false = possible_literals(bdd, restricted)
+    can_true, can_false = CompactBDD(restricted, bdd.vars_order).possible_values()
     level = {v: i for i, v in enumerate(bdd.vars_order)}
     assert not can_false[level[bdd.features_vars['HighRes']]]
     assert not can_true[level[bdd.features_vars['Analog']]]
