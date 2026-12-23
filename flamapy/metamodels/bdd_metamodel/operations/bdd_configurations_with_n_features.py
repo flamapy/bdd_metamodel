@@ -5,7 +5,7 @@ from flamapy.core.operations import Operation
 from flamapy.core.operations.descriptor import OperationDescriptor, Input
 from flamapy.metamodels.configuration_metamodel.models import Configuration
 from flamapy.metamodels.bdd_metamodel.models import BDDModel
-from flamapy.metamodels.bdd_metamodel.operations.bdd_product_distribution import DistributionEngine
+from flamapy.metamodels.bdd_metamodel.operations.bdd_traversals import possible_sizes
 
 
 def _configurations_with_n_features_result(result: Any) -> Any:
@@ -54,33 +54,30 @@ class _NFeatureConfigHelper:
         self.n_vars = len(self.vars_order)
         self.var_to_idx = {var: i for i, var in enumerate(self.vars_order)}
 
-        # Initialize the distribution engine
-        self.engine = DistributionEngine(bdd_model)
-        self.engine.run()
+        self.sizes = possible_sizes(bdd_model)
 
-    def get_count_at(self, node: Any, var_idx: int, k: int) -> int:
-        """Determines how many solutions exist from this point."""
-        if k < 0 or k > (self.n_vars - var_idx):
-            return 0
-
-        dist = self.engine._solve(node)
-        node_v = str(getattr(node, 'var', None))
-        node_v_idx = self.var_to_idx.get(node_v, self.n_vars)
-        skipped = node_v_idx - var_idx
-
-        final_dist = self.engine._apply_skipped(dist, skipped)
-        return final_dist[k] if k < len(final_dist) else 0
+    def is_possible(self, node: Any, var_idx: int, k: int) -> bool:
+        """Whether some solution from this point selects exactly k more features."""
+        parity = 1 if node.negated else 0
+        regular = ~node if parity else node
+        if regular.var is None:
+            sizes, node_idx = 1 - parity, self.n_vars  # TRUE selects nothing else
+        else:
+            sizes, node_idx = self.sizes[regular, parity], self.var_to_idx[regular.var]
+        # Any number of the skipped variables can be selected.
+        fewest = max(0, k - (node_idx - var_idx))
+        return bool(sizes >> fewest & ((1 << (k - fewest + 1)) - 1))
 
     def backtrack(self, node: Any, var_idx: int, k: int,
                   current_path: list[bool]) -> Generator[Configuration, None, None]:
         """Recursive backtracking algorithm with pruning."""
         if var_idx == self.n_vars:
-            if k == 0 and self.get_count_at(node, var_idx, 0) > 0:
+            if k == 0 and self.is_possible(node, var_idx, 0):
                 yield Configuration({self.vars_order[i]: current_path[i]
                                      for i in range(self.n_vars)})
             return
 
-        if self.get_count_at(node, var_idx, k) == 0:
+        if k < 0 or not self.is_possible(node, var_idx, k):
             return
 
         node_v = str(getattr(node, 'var', None))

@@ -1,8 +1,14 @@
+from collections import Counter
 from typing import cast, Any
 
 from flamapy.core.models import VariabilityModel
 from flamapy.core.operations.descriptor import OperationDescriptor
 from flamapy.metamodels.bdd_metamodel.models import BDDModel
+from flamapy.metamodels.bdd_metamodel.operations.bdd_traversals import (
+    State,
+    reachable_states,
+    satisfying_edges,
+)
 from flamapy.metamodels.bdd_metamodel.operations.interfaces import ProductDistribution
 
 
@@ -56,93 +62,53 @@ def product_distribution(bdd_model: BDDModel) -> list[int]:
         ...
         + In index n, the number of products with n features activated.
     """
-    if bdd_model.root is None:
-        return [0] * (len(bdd_model.vars_order) + 1)
+    n_vars = len(bdd_model.vars_order)
+    if bdd_model.root is None or bdd_model.root == bdd_model.bdd.false:
+        return [0] * (n_vars + 1)
+    n_products = bdd_model.count_models(bdd_model.root, n_vars)
+    n_bytes = n_products.bit_length() // 8 + 1
+    packed = _packed_distribution(bdd_model, 8 * n_bytes)
+    data = packed.to_bytes(n_bytes * (n_vars + 1), 'little')
+    return [int.from_bytes(data[start:start + n_bytes], 'little')
+            for start in range(0, len(data), n_bytes)]
 
-    # Delegate the entire complexity to a dedicated object
-    engine = DistributionEngine(bdd_model)
-    return engine.run()
 
+def _packed_distribution(bdd_model: BDDModel, width: int) -> int:
+    """The distribution as one integer, with the number of products of i features in the i-th
+    group of `width` bits.
 
-class DistributionEngine:
-    def __init__(self, bdd_model: BDDModel):
-        self.bdd = bdd_model.bdd
-        self.root = bdd_model.root
-        self.n = len(bdd_model.vars_order)
-        self.var_to_idx = {var: i for i, var in enumerate(bdd_model.vars_order)}
-        self.memo: dict[Any, list[int]] = {}
+    Adding two distributions is then one addition, and selecting one more feature one shift. The
+    groups never overflow: the solutions below a (node, parity) state on a satisfying path are
+    at most as many as those of the whole BDD, and `width` holds that number.
+    """
+    level = {var: index for index, var in enumerate(bdd_model.vars_order)}
+    n_vars = len(level)
 
-    def run(self) -> list[int]:
-        # 1. Calculate recursion from the root
-        raw_dist = self._solve(self.root)
+    def skip(distribution: int, n_skipped: int) -> int:
+        for _ in range(n_skipped):  # each skipped variable can be selected or not
+            distribution += distribution << width
+        return distribution
 
-        # 2. Adjust for variables skipped before the root
-        root_idx = self.var_to_idx.get(self.root.var, self.n) if self.root.var else self.n
-        final_dist = self._apply_skipped(raw_dist, root_idx)
-
-        # 3. Format final output
-        output = final_dist + [0] * (self.n + 1 - len(final_dist))
-        return output[:self.n + 1]
-
-    def _solve(self, node: Any) -> list[int]:
-        is_complemented = node.negated
-        actual_node = ~node if is_complemented else node
-
-        if actual_node == self.bdd.true:
-            res = [1]
-        elif actual_node in self.memo:
-            res = self.memo[actual_node]
-        else:
-            res = self._compute_internal_node(actual_node)
-            self.memo[actual_node] = res
-
-        if is_complemented:
-            if actual_node.var:
-                curr_var_idx = self.var_to_idx.get(actual_node.var, self.n)
-            else:
-                curr_var_idx = self.n
-            return self._complement_dist(res, self.n - curr_var_idx)
-        return res
-
-    def _compute_internal_node(self, node: Any) -> list[int]:
-        curr_idx = self.var_to_idx[node.var]
-
-        # Distances to children (Don't cares)
-        idx_low = self.var_to_idx.get(node.low.var, self.n) if node.low.var else self.n
-        idx_high = self.var_to_idx.get(node.high.var, self.n) if node.high.var else self.n
-
-        d_low = self._apply_skipped(self._solve(node.low), idx_low - curr_idx - 1)
-        d_high = self._apply_skipped(self._solve(node.high), idx_high - curr_idx - 1)
-
-        # Combine LOW (z^0) and HIGH (z^1)
-        res = [0] * max(len(d_low), len(d_high) + 1)
-        for i, v in enumerate(d_low):
-            res[i] += v
-        for i, v in enumerate(d_high):
-            res[i+1] += v
-        return res
-
-    @staticmethod
-    def _get_binom(k: int) -> list[int]:
-        res = [1]
-        for _ in range(k):
-            res = [a + b for a, b in zip([0, *res], [*res, 0])]
-        return res
-
-    def _apply_skipped(self, dist: list[int], k: int) -> list[int]:
-        if k <= 0:
-            return dist
-        binom = self._get_binom(k)
-        new_dist = [0] * (len(dist) + k)
-        for i, val in enumerate(dist):
-            for j, b_val in enumerate(binom):
-                new_dist[i + j] += val * b_val
-        return new_dist
-
-    def _complement_dist(self, dist: list[int], k: int) -> list[int]:
-        total = self._get_binom(k)
-        extended = dist + [0] * (len(total) - len(dist))
-        return [t - d for t, d in zip(total, extended)]
+    root = bdd_model.root
+    top = ~root if root.negated else root
+    if top.var is None:
+        return skip(1, n_vars)
+    states = reachable_states(root, level)
+    pending = Counter((child, parity) for state in states
+                      for _, child, parity, _ in satisfying_edges(state, level, n_vars))
+    below: dict[State, int] = {}
+    for state in reversed(states):
+        node_level = level[state[0].var]
+        distribution = 0
+        for sign, child, parity, child_level in satisfying_edges(state, level, n_vars):
+            target = (child, parity)
+            branch = skip(1 if child is None else below[target], child_level - node_level - 1)
+            distribution += branch << width if sign else branch
+            pending[target] -= 1
+            if child is not None and not pending[target]:
+                del below[target]  # these integers are large
+        below[state] = distribution
+    return skip(below[states[0]], level[top.var])
 
 
 def descriptive_statistics(prod_dist: list[int]) -> dict[str, Any]:

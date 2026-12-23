@@ -47,7 +47,7 @@ def reachable_states(root: Any, level: dict[str, int]) -> list[State]:
     return sorted(states, key=lambda state: level[state[0].var])
 
 
-def _satisfying_edges(state: State, level: dict[str, int], n_vars: int) -> Iterator[Edge]:
+def satisfying_edges(state: State, level: dict[str, int], n_vars: int) -> Iterator[Edge]:
     """The edges out of a state that lie on a satisfying path: every edge into an internal node,
     and the edges into the terminal that reach TRUE (parity 0). The terminal has level n_vars."""
     node, parity = state
@@ -91,7 +91,7 @@ def possible_literals(bdd_model: BDDModel,
     skip(-1, level[top.var])  # the variables above the root, on every path
     for state in reachable_states(root, level):
         node_level = level[state[0].var]
-        for sign, _child, _parity, child_level in _satisfying_edges(state, level, n_vars):
+        for sign, _child, _parity, child_level in satisfying_edges(state, level, n_vars):
             (can_true if sign else can_false)[node_level] = True
             skip(node_level, child_level)
     count = 0
@@ -101,6 +101,91 @@ def possible_literals(bdd_model: BDDModel,
             can_true[index] = True
             can_false[index] = True
     return can_true, can_false
+
+
+def _capped_solutions(states: list[State], level: dict[str, int],
+                      n_vars: int) -> dict[Optional[State], int]:
+    """Per state, its number of solutions over the variables from its own level on, capped at 2."""
+    below: dict[Optional[State], int] = {None: 1}  # None: the terminal
+    for state in reversed(states):
+        node_level = level[state[0].var]
+        solutions = 0
+        for _sign, child, parity, child_level in satisfying_edges(state, level, n_vars):
+            target = None if child is None else (child, parity)
+            solutions += 2 if child_level - node_level > 1 else below[target]
+        below[state] = min(solutions, 2)
+    return below
+
+
+def variables_true_once(bdd_model: BDDModel, root: Any, variables: list[str]) -> list[bool]:
+    """For each variable, whether exactly one model of `root` over `variables` has it true.
+
+    `variables` are those the models assign, in level order: all of `vars_order`, or the ones
+    left when `root` is the BDD restricted to some values.
+
+    Counts capped at 2 are enough to tell, and they stay small on any model. Capping is safe
+    because the counts per (node, parity) state are only added and multiplied.
+    """
+    n_vars = len(variables)
+    if root == bdd_model.bdd.false:
+        return [False] * n_vars
+    if _regular(root).var is None:  # a tautology: 2 ** (n_vars - 1) models each
+        return [n_vars == 1] * n_vars
+    level = {var: index for index, var in enumerate(variables)}
+    states = reachable_states(root, level)
+    below = _capped_solutions(states, level, n_vars)
+    above = dict.fromkeys(states, 0)
+    selected = [0] * n_vars       # models that select the variable at a node of its own
+    skipped = [0] * (n_vars + 1)  # and at the edges that skip it (difference array)
+
+    def skip(low: int, high: int, paths: int) -> None:
+        """An edge between two levels, on `paths` models without counting the skipped ones."""
+        n_skipped = high - low - 1
+        if n_skipped > 0:  # half of the 2 ** n_skipped combinations select each variable
+            models = paths if n_skipped == 1 else 2
+            skipped[low + 1] += models
+            skipped[high] -= models
+
+    top_level = level[states[0][0].var]
+    skip(-1, top_level, below[states[0]])
+    above[states[0]] = 1 if top_level == 0 else 2
+    for state in states:
+        node_level = level[state[0].var]
+        for sign, child, parity, child_level in satisfying_edges(state, level, n_vars):
+            target = None if child is None else (child, parity)
+            direct = child_level - node_level == 1
+            if sign:
+                selected[node_level] += above[state] * below[target] * (1 if direct else 2)
+            skip(node_level, child_level, above[state] * below[target])
+            if target is not None:
+                above[target] = min(2, above[target] + above[state] * (1 if direct else 2))
+    result = []
+    through_skips = 0
+    for index in range(n_vars):
+        through_skips += skipped[index]
+        result.append(selected[index] + through_skips == 1)
+    return result
+
+
+def possible_sizes(bdd_model: BDDModel) -> dict[State, int]:
+    """Per state, a bitset with bit i set when some of its solutions, over the variables from
+    its own level on, selects exactly i of them. Empty when the root is a terminal."""
+    root = bdd_model.root
+    if _regular(root).var is None:
+        return {}
+    level = _levels(bdd_model)
+    n_vars = len(bdd_model.vars_order)
+    sizes: dict[State, int] = {}
+    for state in reversed(reachable_states(root, level)):
+        node_level = level[state[0].var]
+        reached = 0
+        for sign, child, parity, child_level in satisfying_edges(state, level, n_vars):
+            branch = 1 if child is None else sizes[child, parity]
+            for _ in range(child_level - node_level - 1):  # each skipped variable, or not
+                branch |= branch << 1
+            reached |= branch << 1 if sign else branch
+        sizes[state] = reached
+    return sizes
 
 
 class _PairMasks:
@@ -144,7 +229,7 @@ def _sets_above(states: list[State], masks: _PairMasks, level: dict[str, int],
     cons_above[states[0]] = masks.cons_between(-1, top_level)
     for state in states:
         node_level = level[state[0].var]
-        for sign, child, child_parity, child_level in _satisfying_edges(state, level, n_vars):
+        for sign, child, child_parity, child_level in satisfying_edges(state, level, n_vars):
             if child is None:
                 continue
             child_state = (child, child_parity)
@@ -168,7 +253,7 @@ def _refuted_pairs(states: list[State], masks: _PairMasks, level: dict[str, int]
         node_level = level[state[0].var]
         ante_here = 0
         cons_here = 0
-        for sign, child, child_parity, child_level in _satisfying_edges(state, level, n_vars):
+        for sign, child, child_parity, child_level in satisfying_edges(state, level, n_vars):
             child_ante = ante_below[(child, child_parity)] if child is not None else 0
             child_cons = cons_below[(child, child_parity)] if child is not None else 0
             edge_ante = (child_ante | masks.ante_at_node(node_level, sign)

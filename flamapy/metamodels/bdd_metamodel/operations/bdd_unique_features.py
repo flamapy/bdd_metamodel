@@ -6,8 +6,9 @@ from flamapy.metamodels.configuration_metamodel.models.configuration import Conf
 from flamapy.metamodels.bdd_metamodel.models import BDDModel
 from flamapy.metamodels.bdd_metamodel.operations.interfaces import UniqueFeatures
 from flamapy.metamodels.bdd_metamodel.operations.bdd_feature_inclusion_probability import (
-    feature_inclusion_counts,
+    partial_assignment,
 )
+from flamapy.metamodels.bdd_metamodel.operations.bdd_traversals import variables_true_once
 
 
 class BDDUniqueFeatures(UniqueFeatures):
@@ -42,33 +43,20 @@ class BDDUniqueFeatures(UniqueFeatures):
 def unique_features(bdd_model: BDDModel, config: Optional[Configuration] = None) -> list[Any]:
     """Features selected in exactly one configuration.
 
-    Without a configuration, the number of configurations selecting each feature comes from one
-    run of the inclusion-probability engine (one traversal for every feature). With a partial
-    configuration each feature is forced selected on top of the configuration and the remaining
-    configurations are counted, as before.
+    One traversal of the BDD in each direction answers for every feature (see
+    `variables_true_once`). With a partial configuration, only the configurations that extend it
+    count, except for the features it deselects: those are counted as if it selected them.
     """
-    if config is None:
-        _total, counts = feature_inclusion_counts(bdd_model)
-        return [feature for feature, count in counts.items() if count == 1]
-    unique_features_list = []
-    values = {
-        bdd_model.features_vars[f]: selected
-        for f, selected in config.elements.items()
-    }
-    if config.is_full:
-        for feature, variable in bdd_model.features_vars.items():
-            if feature not in config.elements:
-                values[variable] = False
-    for variable, feature in bdd_model.vars_features.items():
-        feature_selected = values.get(variable, None)
-        values[variable] = True
-        u_func = bdd_model.bdd.let(values, bdd_model.root)
-        n_vars = len(bdd_model.vars_order) - len(values)
-        n_configs = bdd_model.count_models(u_func, n_vars)
-        if n_configs == 1:
-            unique_features_list.append(feature)
-        if feature_selected is None:
-            values.pop(variable)
+    bdd = bdd_model.bdd
+    values = partial_assignment(bdd_model, config) or {}
+    root = bdd.let(values, bdd_model.root) if values else bdd_model.root
+    free = [var for var in bdd_model.vars_order if var not in values]
+    once = dict(zip(free, variables_true_once(bdd_model, root, free)))
+    is_only_one = bdd_model.count_models(root, len(free)) == 1
+    for var, selected in values.items():
+        if selected:
+            once[var] = is_only_one
         else:
-            values[variable] = feature_selected
-    return unique_features_list
+            flipped = bdd.let({**values, var: True}, bdd_model.root)
+            once[var] = bdd_model.count_models(flipped, len(free)) == 1
+    return [feature for var, feature in bdd_model.vars_features.items() if once[var]]
