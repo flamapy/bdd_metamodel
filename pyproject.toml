@@ -7,7 +7,7 @@ name = "flamapy-bdd"
 version = "3.0.0.dev0"
 description = "bdd-plugin for the automated analysis of feature models"
 readme = "README.md"
-license = "GPL-3.0-or-later"
+license = "LGPL-3.0-or-later"
 authors = [{ name = "Flamapy", email = "flamapy@us.es" }]
 requires-python = ">=3.11"
 dependencies = [
