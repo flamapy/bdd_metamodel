@@ -651,6 +651,9 @@ def test_sampling(path: str, sample_size: int, expected: list):
     sampling_op.set_sample_size(sample_size)
     sample = sampling_op.execute(bdd_model).get_result()
     assert len(sample) == expected
+    for configuration in sample:
+        assert isinstance(configuration, Configuration)
+        assert set(configuration.elements) == set(bdd_model.features_vars)
 
 
 _COLLIDING_NAMES_UVL = """features
