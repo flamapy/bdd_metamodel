@@ -141,6 +141,7 @@ class BDDModel(VariabilityModel):
         self.features_vars: dict[str, str] = {}  # Mapping feature name -> variable name
         self.vars_features: dict[str, str] = {}  # Mapping variable name -> feature name
         self.vars_order: list[str] = []  # Ordered list of variables according to the BDD
+        self.original_model: Optional[VariabilityModel] = None
 
     def build_bdd(self, expression: str, variables: list[str]) -> None:
         """Built a BDD from an expression representing a logical formula."""

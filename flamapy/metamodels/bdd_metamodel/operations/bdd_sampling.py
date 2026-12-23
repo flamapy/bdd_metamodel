@@ -54,9 +54,11 @@ class BDDSampling(Sampling):
         assignment = None
         if self._partial_configuration is not None:
             assignment = partial_assignment(bdd_model, self._partial_configuration)
-        self._result = get_random_solutions(
+        # The sample holds dictionaries, not Configuration objects as the other backends give.
+        sample: Any = get_random_solutions(
             bdd_model, self._sample_size, self._with_replacement, assignment
         )
+        self._result = sample
         return self
 
 
